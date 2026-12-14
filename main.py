@@ -29,6 +29,14 @@ LINE = (
 MIN_CHARS = 1
 MAX_CHARS = 140
 
+# Anchor words that carry the joke, in the order they must appear:
+# the argument, the usage limit that ends it, and the undefeated
+# verdict that only holds until Tuesday. If a future edit drops or
+# reorders one of these, the line may still pass the length gate
+# while no longer being the entry that was submitted, so validation
+# treats a missing or out-of-order anchor as a hard failure.
+JOKE_ANCHORS = ("mid-argument", "usage limit", "undefeated", "Tuesday")
+
 
 def validate(line: str) -> list[str]:
     """Return every way `line` would fail the bounty gate."""
@@ -45,6 +53,43 @@ def validate(line: str) -> list[str]:
         problems.append("line contains a double space")
     if "\n" in line or "\r" in line:
         problems.append("line contains a line break; it must be one line")
+    # Whitespace discipline beyond the double-space check above:
+    # the only whitespace allowed anywhere is a single ordinary
+    # space between words. Tabs are already caught as control
+    # characters below, but non-breaking and other Unicode spaces
+    # (category Zs) would render as gaps while breaking exact-text
+    # comparisons, so reject every whitespace character that is not
+    # a plain U+0020.
+    for char in line:
+        if char.isspace() and char != " ":
+            problems.append(
+                f"line contains non-plain whitespace U+{ord(char):04X}"
+            )
+            break
+    # The joke anchors must all be present, in order. Searching
+    # each anchor after the previous match enforces the ordering
+    # without pinning the exact wording between them.
+    cursor = 0
+    for anchor in JOKE_ANCHORS:
+        found = line.find(anchor, cursor)
+        if found == -1:
+            problems.append(f"joke anchor {anchor!r} missing or out of order")
+            break
+        cursor = found + len(anchor)
+    # One finished sentence: terminal punctuation at the end and
+    # no earlier sentence terminator, so the entry cannot quietly
+    # grow a second sentence inside the character budget.
+    if line and line[-1] not in ".!?":
+        problems.append("line does not end with terminal punctuation")
+    if any(mark in line[:-1] for mark in ".!?"):
+        problems.append("line contains an earlier sentence terminator")
+    # No word repeated back-to-back ("the the"), a classic typo
+    # that a length check would never notice.
+    words = line.replace(",", " ").split()
+    for previous, current in zip(words, words[1:]):
+        if previous.lower() == current.lower():
+            problems.append(f"word {current!r} is repeated consecutively")
+            break
     # A single visual line also excludes other Unicode line/paragraph
     # separators and control/format characters (tabs, NUL, escape,
     # zero-width marks, ...), which some graders render as breaks
@@ -74,6 +119,15 @@ def validate(line: str) -> list[str]:
         # against a future edit accidentally counting bytes instead.
         if len(encoded) < len(line):
             problems.append("UTF-8 byte length is shorter than character length")
+        # This entry is deliberately plain printable ASCII, so its
+        # character count and byte count must agree exactly. That
+        # rules out look-alike characters (a curly apostrophe in
+        # "I'm", say) sneaking in through an editor and changing
+        # the submitted text without changing how it reads.
+        if not line.isascii() or len(encoded) != len(line):
+            problems.append("line is not plain ASCII; bytes and chars differ")
+        if any(not 0x20 <= ord(char) <= 0x7E for char in line):
+            problems.append("line contains a non-printable ASCII character")
     return problems
 
 
